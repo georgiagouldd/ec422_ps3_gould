@@ -99,8 +99,56 @@ can_gas |>
     title = "Canadian Natural Gas Production",
     subtitle = "Monthly, with smoothed long-run trend",
     x = "Month",
-    y = "Billions of cubic meters"
+    y = "Billions of Cubic Meters"
   ) +
   theme_minimal()
 # QUESTION 2.7d: I chose to add the geom_smooth() function because the monthly series has pretty dense seasonal swings (especially surrounding Jan 2000), and the smooth line makes it easier for a reader to see the long-run production trend.
+
+#3.1 Log Transformation
+
+# QUESTION 3.1a: Yes, the seasonal swings get larger from the beginning of the series as it groes into the 1970s, 1980s, and 1990s. This is not true for the whole sample. Starting in January 1990, the seasonal swings begin to shrink back down but still remain larger than the very beginning of the series.
+
+can_gas <- can_gas |>
+  mutate(log_volume = log(Volume))
+
+can_gas |>
+  autoplot(log_volume) +
+  labs(title = "Log of Canadian Gas Production",
+       x = "Month", y = "Log of billions of cubic meters") +
+  theme_minimal()
+# QUESTION 3.1b: Logging the series makes sense for this data set since it makes the seasonal swings proportional to the percentage change each year. It makes it easier to visualize the true change in the context of growing levels of overall gas production due to population increase or otherwise. The swings are notably larger for the 1960s and then even out toward the middle of the data set roughly 1965 through 1990 and then shrink much more 1990 onward. The plot as a whole still follows the same strong upward trend but is more concave after taking logs. 
+
+retail_nsa <- retail_ts |>
+  filter(series_id == "RSAFSNA") |>
+  mutate(log_sales = log(sales))
+
+retail_nsa |> autoplot(sales)
+retail_nsa |> autoplot(log_sales)
+# QUESTION 3.1c: Yes, the case is stronger for logging the retail series; the swings remain roughly the same size and they follow the same steady 
+
+#3.2 Growth Rates
+
+can_gas <- can_gas |>
+  mutate(
+    growth_direct  = 100 * difference(Volume) / lag(Volume),
+    growth_logdiff = 100 * difference(log_volume)
+  )
+can_gas |> autoplot(growth_direct)
+can_gas <- can_gas |>
+  mutate(growth_gap = abs(growth_direct - growth_logdiff))
+
+can_gas |> autoplot(growth_gap)
+# QUESTION 3.2a: 
+
+
+
+
+
+
+
+
+
+
+
+
 
