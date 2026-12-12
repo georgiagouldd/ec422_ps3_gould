@@ -1,0 +1,416 @@
+---
+title: "Problem Set 3"
+author: "Georgia Gould"
+date: December 11, 2026
+format:
+  html:
+    toc: true
+    embed-resources: true
+execute:
+  warning: false
+  message: false
+---
+
+**GitHub repo:** <https://github.com/georgiagouldd/ec422_ps3_yourlastname>
+
+```{r}
+#| label: setup
+library(tidyverse)
+library(fpp3)
+```
+
+## Time and Tsibbles
+
+This report uses two monthly datasets. `retail_ts` holds two U.S. Census Bureau retail sales series downloaded from FRED: RSAFS (seasonally adjusted) and RSAFSNA (not seasonally adjusted), in millions of dollars. Its index is `Month` and its key is `series_id`. `can_gas` is Canadian natural gas production in billions of cubic meters from January 1960 to February 2005, from the `canadian_gas` dataset in fpp3. Its index is `Month` and it has no key, since it holds a single series.
+
+### 2.2 Read and Inspect
+
+```{r}
+retail_raw <- read_csv("data/retail_sales_raw.csv")
+
+head(retail_raw)
+```
+
+**2.2a.** The observation_date column was read as `<date>`, so read_csv() guessed the date type correctly.
+
+```{r}
+retail_raw <- read_csv(
+  "data/retail_sales_raw.csv",
+  na = ".",
+  col_types = cols(
+    observation_date = col_date(format = "%Y-%m-%d"),
+    RSAFS = col_double(),
+    RSAFSNA = col_double()
+  )
+)
+```
+
+### 2.3 Long Format
+
+```{r}
+retail_raw_long <- retail_raw |>
+  select(observation_date, RSAFS, RSAFSNA) |>
+  pivot_longer(cols = c(RSAFS, RSAFSNA), names_to = "series_id", values_to = "sales")
+
+head(retail_raw_long)
+```
+
+### 2.4 Building the tsibble
+
+```{r}
+retail_ts <- retail_raw_long |>
+  mutate(Month = yearmonth(observation_date)) |>
+  as_tsibble(index = Month, key = series_id)
+
+head(retail_ts)
+has_gaps(retail_ts)
+```
+
+**2.4b.** The header shows [1M], so the tsibble detected a monthly frequency, and has_gaps() returns FALSE for both RSAFS and RSAFSNA, so neither series has gaps.
+
+### 2.5 Canadian Gas Production
+
+```{r}
+head(canadian_gas)
+key_vars(canadian_gas)
+index_var(canadian_gas)
+
+can_gas <- canadian_gas |>
+  select(Month, Volume)
+
+has_gaps(can_gas)
+head(can_gas)
+```
+
+### 2.6 Working with Dates
+
+```{r}
+can_gas_recent <- can_gas |>
+  filter(Month >= yearmonth("1990 Jan")) |>
+  mutate(year    = year(Month),
+         month   = month(Month, label = TRUE),
+         quarter = quarter(Month))
+
+can_gas_recent |>
+  as_tibble() |>
+  group_by(month) |>
+  summarize(avg_volume = mean(Volume))
+```
+
+**2.6b.** December has the highest average production since 1990 (17.1), and June has the lowest (14.9).
+
+```{r}
+can_gas_recent |>
+  mutate(next_month           = Month + 1,
+         same_month_last_year = Month - 12) |>
+  head()
+```
+
+```{r}
+can_gas_q <- can_gas |>
+  filter(Month <= yearmonth("2004 Dec")) |>
+  index_by(Quarter = yearquarter(Month)) |>
+  summarize(Volume = sum(Volume))
+
+head(can_gas_q)
+
+can_gas_q |> autoplot(Volume)
+```
+
+**2.6d.** We sum the monthly production values rather than take the mean because we want to know how much was produced in the whole quarter, which is the sum of the three months; the mean would give the average production per month within the quarter. The quarterly series is still seasonal: summing mutes the seasonal pattern but does not remove it, and the graph still shows repeating oscillations.
+
+### 2.7 Plotting with autoplot()
+
+```{r}
+retail_ts |> autoplot(sales)
+```
+
+```{r}
+retail_ts |>
+  autoplot(sales) +
+  labs(
+    title = "U.S. Retail and Food Services Sales",
+    subtitle = "Seasonally adjusted vs. not seasonally adjusted",
+    x = NULL, y = "Millions of dollars", color = NULL
+  ) +
+  theme_minimal()
+```
+
+**2.7b.** The NSA series has a clear pattern that repeats every year, spiking sharply at the end of each year and dropping at the start of the next before returning to a relatively steady level. The SA series does not have this pattern. Both series follow the same path in the long run, including recessions like 2008 and 2020, though the SA series follows a smoother path.
+
+```{r}
+can_gas |>
+  autoplot(Volume) +
+  labs(
+    title = "Canadian Natural Gas Production",
+    subtitle = "Monthly, January 1960 to February 2005",
+    x = "Month", y = "Billions of Cubic Meters"
+  ) +
+  theme_minimal()
+```
+
+```{r}
+can_gas |>
+  autoplot(Volume) +
+  geom_smooth(method = "loess", se = FALSE, color = "blue") +
+  labs(
+    title = "Canadian Natural Gas Production",
+    subtitle = "Monthly, with smoothed long-run trend",
+    x = "Month",
+    y = "Billions of Cubic Meters"
+  ) +
+  theme_minimal()
+```
+
+**2.7d.** I added geom_smooth() because the monthly series has dense seasonal swings, and the smooth line makes it easier for a reader to see the long-run production trend.
+
+## Transformations
+
+### 3.1 Log Transformation
+
+**3.1a.** Yes, the seasonal swings get larger as the series grows from the 1960s into the 1970s and 1980s. This is not true for the whole sample: starting around 1990, the seasonal swings shrink, though they remain larger than at the very beginning of the series.
+
+```{r}
+can_gas <- can_gas |>
+  mutate(log_volume = log(Volume))
+
+can_gas |>
+  autoplot(log_volume) +
+  labs(title = "Log of Canadian Gas Production",
+       x = "Month", y = "Log of billions of cubic meters") +
+  theme_minimal()
+```
+
+**3.1b.** After taking logs, the trend still rises strongly but is more concave, and the seasonal swings are largest in the 1960s, roughly even from about 1965 to 1990, and much smaller after 1990. Because the swings did not grow steadily with the level, logs do not make them constant. However, on the log scale a constant percentage change becomes a constant absolute change, which makes growth easier for a linear model to capture, so I think logs are still a reasonable choice for can_gas.
+
+```{r}
+retail_nsa <- retail_ts |>
+  filter(series_id == "RSAFSNA") |>
+  mutate(log_sales = log(sales))
+
+retail_nsa |> autoplot(sales)
+retail_nsa |> autoplot(log_sales)
+```
+
+**3.1c.** The case for logging is stronger for the retail series, because in levels the seasonal spikes get larger as sales grow, while in logs they stay roughly the same size.
+
+### 3.2 Growth Rates
+
+```{r}
+can_gas <- can_gas |>
+  mutate(
+    growth_direct  = 100 * difference(Volume) / lag(Volume),
+    growth_logdiff = 100 * difference(log_volume)
+  )
+
+can_gas |> autoplot(growth_direct)
+
+can_gas <- can_gas |>
+  mutate(growth_gap = abs(growth_direct - growth_logdiff))
+
+can_gas |> autoplot(growth_gap)
+```
+
+**3.2a.** The log-difference approximation is very good here: the gap is small for most months and is largest only in months with big growth rates, such as the early 1960s, where it reaches about 3 percentage points.
+
+### 3.3 SA vs. NSA Growth Rates
+
+```{r}
+retail_ts <- retail_ts |>
+  group_by_key() |>
+  mutate(growth_mom = 100 * difference(log(sales))) |>
+  ungroup()
+
+retail_ts |>
+  autoplot(growth_mom) +
+  labs(
+    title = "Month-over-Month Growth: SA vs. NSA Retail Sales",
+    x = NULL, y = "Growth rate (%)", color = NULL
+  ) +
+  theme_minimal()
+```
+
+**3.3.** The NSA growth rate is much noisier than the SA growth rate, with large swings every year. This is because the NSA series still has the seasonal pattern from 2.7b, the spike at the end of each year and the drop at the start of the next, which shows up as large positive and negative monthly growth rates. The SA series has this pattern removed, so its growth rates are smoother.
+
+## Seasonality
+
+### 4.1 Season Plots
+
+```{r}
+retail_ts |>
+  filter(series_id == "RSAFSNA") |>
+  gg_season(sales) +
+  labs(
+    title = "Seasonal Pattern in NSA Retail Sales",
+    y = "Millions of dollars"
+  ) +
+  theme_minimal()
+
+retail_ts |>
+  filter(series_id == "RSAFS") |>
+  gg_season(sales) +
+  labs(
+    title = "Seasonal Pattern in SA Retail Sales",
+    y = "Millions of dollars"
+  ) +
+  theme_minimal()
+```
+
+**4.1b.** In the NSA season plot, each year's line rises sharply in December, while in the SA season plot the lines are nearly flat across the months. This shows that the SA series is the NSA series with the repeating seasonal pattern removed.
+
+```{r}
+can_gas |>
+  gg_season(log_volume) +
+  labs(
+    title = "Seasonal Pattern in Canadian Gas Production",
+    y = "log(Volume)"
+  ) +
+  theme_minimal()
+```
+
+**4.1c.** Gas production is highest in the winter months (December and January) and lowest in the summer (around June through September), which matches the intuition that natural gas is used for heating, so production is higher when it is cold.
+
+### 4.2 Subseries Plot
+
+```{r}
+can_gas |>
+  gg_subseries(log_volume) +
+  labs(
+    title = "Subseries Plot: Canadian Gas Production",
+    y = "log(Volume)"
+  )
+```
+
+### 4.3 X-13ARIMA-SEATS
+
+```{r}
+retail_nsa_x13 <- retail_ts |>
+  filter(series_id == "RSAFSNA") |>
+  model(x13 = X_13ARIMA_SEATS(sales)) |>
+  components()
+
+retail_nsa_x13 |> autoplot()
+```
+
+**4.3a.** The seasonal factor is highest in December, at about 1.2 in the 1990s, meaning December sales were roughly 20% above trend. The seasonal swings shrink somewhat over time, with the December factor falling to about 1.10–1.15 in recent years.
+
+```{r}
+sa_compare <- retail_nsa_x13 |>
+  as_tibble() |>
+  select(Month, mine = season_adjust) |>
+  left_join(
+    retail_ts |>
+      filter(series_id == "RSAFS") |>
+      as_tibble() |>
+      transmute(Month, census = sales),
+    by = "Month"
+  ) |>
+  mutate(pct_diff = 100 * (log(mine) - log(census)))
+
+sa_compare |>
+  ggplot(aes(x = Month, y = pct_diff)) +
+  geom_line() +
+  labs(
+    title = "My X-13 Seasonal Adjustment Minus the Census Bureau's",
+    x = NULL, y = "Difference (%)"
+  ) +
+  theme_minimal()
+```
+
+**4.3b.** My adjustment matches the official one closely, with differences mostly within about 0.5% either way. The differences grow somewhat after about 2008 and are largest around 2020–2022, when they reach almost 2%.
+
+### 4.4 Linear Trend + Seasonal Dummies
+
+```{r}
+can_gas_fit <- can_gas |>
+  model(TSLM(log_volume ~ trend() + season()))
+
+report(can_gas_fit)
+
+can_gas_fit |>
+  tidy() |>
+  select(term, estimate, std.error, statistic, p.value) |>
+  knitr::kable(digits = 3)
+```
+
+**4.4a.** The trend coefficient is 0.00397, so gas production grows by about 0.40% per month on average. June has the most significant seasonal effect, with a t-statistic of -4.78.
+
+```{r}
+can_gas_fit |>
+  augment() |>
+  ggplot(aes(x = Month)) +
+  geom_line(aes(y = log_volume, color = "Actual")) +
+  geom_line(aes(y = .fitted, color = "Fitted")) +
+  labs(title = "Linear Trend + Seasonal Dummies Fit: Canadian Gas Production",
+       y = "log(Volume)", color = NULL) +
+  theme_minimal()
+```
+
+**4.4b.** The fitted line tracks the seasonal pattern well and fits closely from about 1985 to 2000, but its straight line trend visibly misses elsewhere: actual production is far below the fit in the early 1960s, above it from the late 1960s to the early 1980s, and below it again after about 2000 when production levels off.
+
+```{r}
+can_gas_fit |> gg_tsresiduals()
+
+can_gas_fit |>
+  augment() |>
+  features(.innov, ljung_box, lag = 24)
+```
+
+**4.4c.** The residuals do not look like white noise: they move in long swings, from about -1.0 in 1960 to +0.5 in the mid 1970s and back down after, and the ACF stays above 0.5 even at lag 25, so there is structure left that could be modeled further. The Ljung-Box statistic is 7,774 with a p-value of 0, so we reject white noise at the 5% level.
+
+## Forecast Evaluation
+
+### 5.1 Expanding-Window TS-CV
+
+```{r}
+gas_cv_fc <- can_gas |>
+  select(Month, Volume) |>
+  stretch_tsibble(.init = 240, .step = 1) |>
+  model(snaive = SNAIVE(Volume),
+        tslm   = TSLM(log(Volume) ~ trend() + season())) |>
+  forecast(h = 1)
+
+gas_cv_fc |>
+  accuracy(can_gas, measures = list(MAE = MAE, RMSE = RMSE)) |>
+  knitr::kable(digits = 3)
+```
+
+**5.1a.** The first evaluated forecast is for January 1980 and the last is for February 2005. The seasonal random walk forecasts far more accurately, with an MAE of 0.562 and RMSE of 0.702, compared to 4.01 and 4.36 for the trend + seasonal model. The two metrics agree.
+
+### 5.2 Is the Difference Significant?
+
+```{r}
+errs <- gas_cv_fc |>
+  as_tibble() |>
+  left_join(as_tibble(can_gas) |> select(Month, actual = Volume),
+            by = "Month") |>
+  mutate(e = actual - .mean) |>
+  select(Month, .model, e) |>
+  pivot_wider(names_from = .model, values_from = e) |>
+  na.omit()
+
+forecast::dm.test(errs$snaive, errs$tslm, h = 1, power = 1)
+```
+
+**5.2a.** The DM statistic is -31.28 with a p-value below 2.2e^-16. We reject the null hypothesis that the two models are equally accurate: the seasonal random walk has significantly smaller absolute forecast errors than the trend + seasonal model.
+
+### 5.3 A Rolling Window
+
+```{r}
+gas_cv_fc_roll <- can_gas |>
+  select(Month, Volume) |>
+  slide_tsibble(.size = 240, .step = 1) |>
+  model(snaive = SNAIVE(Volume),
+        tslm   = TSLM(log(Volume) ~ trend() + season())) |>
+  forecast(h = 1)
+
+gas_cv_fc_roll |>
+  accuracy(can_gas, measures = list(MAE = MAE, RMSE = RMSE)) |>
+  knitr::kable(digits = 3)
+```
+
+**5.3a.** With a rolling window, the trend + seasonal model's MAE falls from 4.01 to 2.09 and its RMSE from 4.36 to 2.42, while the seasonal random walk is unchanged (0.562 and 0.702). The trend + seasonal model changed more because, as the fitted values in 4.4b showed, a single straight-line trend misses changes in the series growth over time. A rolling window estimates the trend from only the most recent 20 years, so it adapts to those changes, while the seasonal random walk only uses the value from 12 months earlier and is unaffected by the window.
+
+## Reflection
+
+The residuals from the trend + seasonal model were far from white noise: they moved in long swings above and below zero, the ACF decayed slowly, and the Ljung-box test strongly rejected white noise. This suggests the model was missing persistence in the series, since when production is above the fitted line it tends to stay above it for many months. The forecast evaluation showed the cost of this, as the seasonal random walk beat the model by a wide, statistically significant margin. Using a rolling window helped the model considerably, which suggests part of the problem is that a single fixed trend cannot keep up with changes in growth. A modl that could capture this missing structure would likely use recent values of the series itself to forecast, and would allow the trend to change over time rather than fixing it as one straight line.
