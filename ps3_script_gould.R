@@ -1,3 +1,5 @@
+#Part 2- Getting Comfortable with Time-Series Data in R
+
 # 2.2 Read and Inspect
 library(tidyverse)
 retail_raw <- read_csv("data/retail_sales_raw.csv")
@@ -69,7 +71,6 @@ can_gas_q <- can_gas |>
 head(can_gas_q)
 
 can_gas_q |> autoplot(Volume) 
-#QUESTION 2.6d: We sum the monthly production values rather than mean because gas production is a flow. We want to know how much was produced in the whole quarter which is given by the sum of three months; mean would give average production per month within the quarter. Summing mutes the seasonal pattern but doesn't remove it entirely. We can still observe seasonality in the graph with the repeating occilations.
 
 # 2.7 Plotting with autoplot()
 retail_ts |> autoplot(sales)
@@ -82,7 +83,7 @@ retail_ts |>
     x = NULL, y = "Millions of dollars", color = NULL
   ) +
   theme_minimal()
-# QUESTION 2.7b: The RSAFSNA series has a clear pattern, spiking and dropping sharply at the beginning of each month then returning to a relatively constant level before spiking and dropping again. The SA series does not have this pattern. Both series follow the same path in the long run including recessions like 2008 and 2020. The SA series follows a more linear path, though.
+
 can_gas |>
   autoplot(Volume) +
   labs(
@@ -102,11 +103,11 @@ can_gas |>
     y = "Billions of Cubic Meters"
   ) +
   theme_minimal()
-# QUESTION 2.7d: I chose to add the geom_smooth() function because the monthly series has pretty dense seasonal swings (especially surrounding Jan 2000), and the smooth line makes it easier for a reader to see the long-run production trend.
+
+#Part 3- Data Transformations (Logs and Growth Rates)
 
 #3.1 Log Transformation
 
-# QUESTION 3.1a: Yes, the seasonal swings get larger from the beginning of the series as it groes into the 1970s, 1980s, and 1990s. This is not true for the whole sample. Starting in January 1990, the seasonal swings begin to shrink back down but still remain larger than the very beginning of the series.
 
 can_gas <- can_gas |>
   mutate(log_volume = log(Volume))
@@ -116,7 +117,6 @@ can_gas |>
   labs(title = "Log of Canadian Gas Production",
        x = "Month", y = "Log of billions of cubic meters") +
   theme_minimal()
-# QUESTION 3.1b: Logging the series makes sense for this data set since it makes the seasonal swings proportional to the percentage change each year. It makes it easier to visualize the true change in the context of growing levels of overall gas production due to population increase or otherwise. The swings are notably larger for the 1960s and then even out toward the middle of the data set roughly 1965 through 1990 and then shrink much more 1990 onward. The plot as a whole still follows the same strong upward trend but is more concave after taking logs. 
 
 retail_nsa <- retail_ts |>
   filter(series_id == "RSAFSNA") |>
@@ -124,7 +124,6 @@ retail_nsa <- retail_ts |>
 
 retail_nsa |> autoplot(sales)
 retail_nsa |> autoplot(log_sales)
-# QUESTION 3.1c: Yes, the case is stronger for logging the retail series; the swings remain roughly the same size and they follow the same steady 
 
 #3.2 Growth Rates
 
@@ -138,8 +137,112 @@ can_gas <- can_gas |>
   mutate(growth_gap = abs(growth_direct - growth_logdiff))
 
 can_gas |> autoplot(growth_gap)
-# QUESTION 3.2a: 
 
+#3.3 SA vs. NSA Growth Rates
+retail_ts <- retail_ts |>
+  group_by_key() |>
+  mutate(growth_mom = 100 * difference(log(sales))) |>
+  ungroup()
+
+retail_ts |>
+  autoplot(growth_mom) +
+  labs(
+    title = "Month-over-Month Growth: SA vs. NSA Retail Sales",
+    x = NULL, y = "Growth rate (%)", color = NULL
+  ) +
+  theme_minimal()
+
+#Part 4- Seeing, Decomposing, and Modeling Seasonality
+
+#4.1 Season Plots
+retail_ts |>
+  filter(series_id == "RSAFSNA") |>
+  gg_season(sales) +
+  labs(
+    title = "Seasonal Pattern in NSA Retail Sales",
+    y = "Millions of dollars"
+  ) +
+  theme_minimal()
+
+retail_ts |>
+  filter(series_id == "RSAFS") |>
+  gg_season(sales) +
+  labs(
+    title = "Seasonal Pattern in SA Retail Sales",
+    y = "Millions of dollars"
+  ) +
+  theme_minimal()
+
+can_gas |>
+  gg_season(log_volume) +
+  labs(
+    title = "Seasonal Pattern in Canadian Gas Production",
+    y = "log(Volume)"
+  ) +
+  theme_minimal()
+
+#4.2 Subseries Plot
+can_gas |>
+  gg_subseries(log_volume) +
+  labs(
+    title = "Subseries Plot: Canadian Gas Production",
+    y = "log(Volume)"
+  )
+
+#4.3 X-13ARIMA-SEATS
+retail_nsa_x13 <- retail_ts |>
+  filter(series_id == "RSAFSNA") |>
+  model(x13 = X_13ARIMA_SEATS(sales)) |>
+  components()
+
+retail_nsa_x13 |> autoplot()
+
+sa_compare <- retail_nsa_x13 |>
+  as_tibble() |>
+  select(Month, mine = season_adjust) |>
+  left_join(
+    retail_ts |>
+      filter(series_id == "RSAFS") |>
+      as_tibble() |>
+      transmute(Month, census = sales),
+    by = "Month"
+  ) |>
+  mutate(pct_diff = 100 * (log(mine) - log(census)))
+
+sa_compare |>
+  ggplot(aes(x = Month, y = pct_diff)) +
+  geom_line() +
+  labs(
+    title = "My X-13 Seasonal Adjustment Minus the Census Bureau's",
+    x = NULL, y = "Difference (%)"
+  ) +
+  theme_minimal()
+
+#4.4 Linear Trend + Seasonal Dummies
+can_gas_fit <- can_gas |>
+  model(TSLM(log_volume ~ trend() + season()))
+
+report(can_gas_fit)
+
+can_gas_fit |>
+  tidy() |>
+  select(term, estimate, std.error, statistic, p.value) |>
+  knitr::kable(digits = 3)
+
+can_gas_fit |>
+  augment() |>
+  ggplot(aes(x = Month)) +
+  geom_line(aes(y = log_volume, color = "Actual")) +
+  geom_line(aes(y = .fitted, color = "Fitted")) +
+  labs(title = "Linear Trend + Seasonal Dummies Fit: Canadian Gas Production",
+       y = "log(Volume)", color = NULL) +
+  theme_minimal()
+
+can_gas_fit |> gg_tsresiduals()
+
+can_gas_fit |>
+  augment() |>
+  features(.innov, ljung_box, lag = 24)
 
 
 
